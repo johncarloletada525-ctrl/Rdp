@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getAuthenticatedUser, errorResponse } from "@/lib/api-auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { diagnoseDatabaseError, recordDatabaseError } from "@/lib/supabase/diagnostics";
 import { getCloudProvider } from "@/lib/providers/registry";
 import type { CloudSession } from "@/lib/session-types";
 
@@ -10,10 +11,18 @@ export async function GET() {
   const user = await getAuthenticatedUser();
   if (!user) return errorResponse("Sign in to view your environments.", 401);
 
-  const admin = createSupabaseAdminClient();
+  let admin: ReturnType<typeof createSupabaseAdminClient>;
+  try {
+    admin = createSupabaseAdminClient();
+  } catch {
+    return errorResponse("Unable to connect to Supabase. Check NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Render.", 503);
+  }
   const { data, error } = await admin.from("cloud_sessions").select("*").eq("user_id", user.id)
     .not("status", "eq", "deleted").order("created_at", { ascending: false });
-  if (error) return errorResponse("Unable to load your environments.", 500);
+  if (error) {
+    recordDatabaseError("GET /api/sessions", error);
+    return errorResponse(diagnoseDatabaseError(error).message, 500);
+  }
 
   const sessions = (data || []) as CloudSession[];
   const providerConnectivity = new Map<string, Promise<boolean>>();

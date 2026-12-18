@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
   Activity, ArrowRight, Bell, ChevronDown, CircleHelp, Clock3, Cloud, Code2, Cpu,
@@ -10,6 +10,12 @@ import {
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { readApiResponse } from "@/lib/api-response";
+import {
+  getProviderSelection,
+  getServerProviderSelection,
+  setProviderSelection,
+  subscribeToProviderSelection
+} from "@/lib/provider-selection";
 import { VM_SIZES, type VmSize } from "@/lib/vm-sizes";
 import type { SessionView } from "@/lib/session-types";
 
@@ -25,6 +31,11 @@ type ProviderInfo = {
   setup: string[];
   sizes: Array<{ id: string; title: string; description: string; cpu: number; ram: number; storage: number }>;
 };
+type DeploymentDiagnostics = {
+  environment: Record<string, boolean>;
+  database: Record<string, { ok: boolean; message: string; code?: string }>;
+};
+type DashboardApiResult = { response: Response } | { error: string };
 type AdminData = {
   counts: { users: number; sessions: number; running: number };
   users: Array<{ id: string; full_name: string; email: string; created_at: string }>;
@@ -48,6 +59,15 @@ function statusLabel(status: string) {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+async function fetchDashboardApi(path: string, label: string): Promise<DashboardApiResult> {
+  try {
+    return { response: await fetch(path) };
+  } catch (caught) {
+    const detail = caught instanceof Error ? caught.message : "Network request failed.";
+    return { error: `${label}: ${detail}` };
+  }
+}
+
 export default function DashboardClient({ email }: { email: string }) {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
   const router = useRouter();
@@ -56,7 +76,8 @@ export default function DashboardClient({ email }: { email: string }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [providerChecked, setProviderChecked] = useState(false);
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
-  const [selectedProviderId, setSelectedProviderId] = useState("azure");
+  const [diagnostics, setDiagnostics] = useState<DeploymentDiagnostics | null>(null);
+  const selectedProviderId = useSyncExternalStore(subscribeToProviderSelection, getProviderSelection, getServerProviderSelection);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -73,30 +94,57 @@ export default function DashboardClient({ email }: { email: string }) {
     if (showSpinner) setLoading(true);
     setError("");
     try {
-      const [sessionResponse, accountResponse, providerResponse] = await Promise.all([
-        fetch("/api/sessions"),
-        fetch("/api/account"),
-        fetch("/api/providers")
+      const [sessionResult, accountResult, providerResult, diagnosticsResult] = await Promise.all([
+        fetchDashboardApi("/api/sessions", "Environment API request failed"),
+        fetchDashboardApi("/api/account", "Account API request failed"),
+        fetchDashboardApi("/api/providers", "Provider API request failed"),
+        fetchDashboardApi("/api/diagnostics", "Deployment diagnostics request failed")
       ]);
-      if ([sessionResponse, accountResponse, providerResponse].some((response) => response.status === 401)) {
+      const results = [sessionResult, accountResult, providerResult, diagnosticsResult];
+      if (results.some((result) => "response" in result && result.response.status === 401)) {
         router.replace("/");
         return;
       }
-      const sessionBody = await readApiResponse<{
-        sessions: SessionView[];
-      }>(sessionResponse, "Unable to load environments.");
-      const accountBody = await readApiResponse<{ profile: Profile }>(accountResponse, "Unable to load account.");
-      const providerBody = await readApiResponse<{ providers: ProviderInfo[] }>(providerResponse, "Unable to load cloud providers.");
-      setSessions(sessionBody.sessions);
-      setProviders(providerBody.providers);
+      const failures: string[] = [];
+      try {
+        if ("error" in sessionResult) throw new Error(sessionResult.error);
+        const body = await readApiResponse<{ sessions: SessionView[] }>(sessionResult.response, "Unable to load environments.");
+        setSessions(body.sessions);
+      } catch (caught) {
+        failures.push(caught instanceof Error ? caught.message : "Unable to load environments.");
+      }
+      try {
+        if ("error" in accountResult) throw new Error(accountResult.error);
+        const body = await readApiResponse<{ profile: Profile }>(accountResult.response, "Unable to load account.");
+        setProfile(body.profile);
+        setProfileName(body.profile.full_name || "");
+      } catch (caught) {
+        failures.push(caught instanceof Error ? caught.message : "Unable to load account.");
+      }
+      try {
+        if ("error" in providerResult) throw new Error(providerResult.error);
+        const body = await readApiResponse<{ providers: ProviderInfo[] }>(providerResult.response, "Unable to load cloud providers.");
+        setProviders(body.providers);
+      } catch (caught) {
+        failures.push(caught instanceof Error ? caught.message : "Unable to load cloud providers.");
+        setProviders([]);
+      }
+      try {
+        if ("error" in diagnosticsResult) throw new Error(diagnosticsResult.error);
+        const body = await readApiResponse<DeploymentDiagnostics>(diagnosticsResult.response, "Unable to check Supabase configuration.");
+        setDiagnostics(body);
+      } catch (caught) {
+        failures.push(caught instanceof Error ? caught.message : "Unable to check Supabase configuration.");
+        setDiagnostics(null);
+      }
       setProviderChecked(true);
-      setProfile(accountBody.profile);
-      setProfileName(accountBody.profile.full_name || "");
+      if (failures.length) setError(failures.join(" "));
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : "Something went wrong while loading your workspace.";
       setError(message);
       setProviderChecked(true);
       setProviders([]);
+      setDiagnostics(null);
     } finally {
       setLoading(false);
     }
@@ -112,11 +160,6 @@ export default function DashboardClient({ email }: { email: string }) {
       window.clearInterval(timer);
     };
   }, [loadData]);
-
-  useEffect(() => {
-    const savedProvider = window.localStorage.getItem("flix-cloud-provider");
-    if (savedProvider) setSelectedProviderId(savedProvider);
-  }, []);
 
   async function showAdmin() {
     setView("admin");
@@ -249,12 +292,10 @@ export default function DashboardClient({ email }: { email: string }) {
 
           {view === "providers" && <ProvidersPage
             providers={providers}
+            diagnostics={diagnostics}
             selectedProviderId={selectedProviderId}
             checked={providerChecked}
-            onSelect={(id) => {
-              setSelectedProviderId(id);
-              window.localStorage.setItem("flix-cloud-provider", id);
-            }}
+            onSelect={setProviderSelection}
             onRefresh={() => void loadData(true)}
             onDemo={() => setView("demo")}
           />}
@@ -371,8 +412,9 @@ function ConnectModal({ session, onClose }: { session: SessionView; onClose: () 
   </section></div>;
 }
 
-function ProvidersPage({ providers, selectedProviderId, checked, onSelect, onRefresh, onDemo }: {
+function ProvidersPage({ providers, diagnostics, selectedProviderId, checked, onSelect, onRefresh, onDemo }: {
   providers: ProviderInfo[];
+  diagnostics: DeploymentDiagnostics | null;
   selectedProviderId: string;
   checked: boolean;
   onSelect: (id: string) => void;
@@ -424,6 +466,16 @@ function ProvidersPage({ providers, selectedProviderId, checked, onSelect, onRef
       })}
       {!providers.length && <div className="loading-panel"><RefreshCw size={17} className="spin" />{checked ? "Provider status could not be loaded." : "Checking provider status…"}</div>}
     </div>
+    {diagnostics && <section className="deployment-diagnostics" aria-labelledby="diagnostics-title">
+      <h2 id="diagnostics-title">Supabase &amp; deployment checks</h2>
+      <div className="diagnostic-grid">
+        <div className={`diagnostic-item ${diagnostics.environment.supabaseUrl ? "diagnostic-ok" : "diagnostic-error"}`}><b>Project URL</b><span>{diagnostics.environment.supabaseUrl ? "Set in Render" : "Missing NEXT_PUBLIC_SUPABASE_URL"}</span></div>
+        <div className={`diagnostic-item ${diagnostics.environment.supabaseAnonKey ? "diagnostic-ok" : "diagnostic-error"}`}><b>Public anon key</b><span>{diagnostics.environment.supabaseAnonKey ? "Set in Render" : "Missing NEXT_PUBLIC_SUPABASE_ANON_KEY"}</span></div>
+        <div className={`diagnostic-item ${diagnostics.environment.supabaseServiceRoleKey ? "diagnostic-ok" : "diagnostic-error"}`}><b>Server service-role key</b><span>{diagnostics.environment.supabaseServiceRoleKey ? "Set in Render" : "Missing SUPABASE_SERVICE_ROLE_KEY"}</span></div>
+        {Object.entries(diagnostics.database).map(([name, check]) => <div className={`diagnostic-item ${check.ok ? "diagnostic-ok" : "diagnostic-error"}`} key={name}><b>{name === "providerMigration" ? "Provider migration (002)" : name === "cloudSessions" ? "Environment table" : "Profile table"}</b><span>{check.message}</span>{check.code && <small>Database code: {check.code}</small>}</div>)}
+      </div>
+      <p>Server API uses the Supabase service-role key, which bypasses RLS. Keep it secret; users’ access is still scoped by authenticated user ID in each route.</p>
+    </section>}
     <div className="demo-invite"><div><b>Just want to explore the interface?</b><p>Open a clearly labeled, read-only preview. It never creates or connects to a cloud VM.</p></div><button className="secondary-button" onClick={onDemo}><FlaskConical size={15} /> Open demo mode</button></div>
   </section>;
 }

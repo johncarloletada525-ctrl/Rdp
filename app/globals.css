@@ -179,6 +179,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .provider-steps { display: grid; gap: 8px; margin: 0; padding-left: 18px; color: #858ba0; font-size: 9px; line-height: 1.55; }
 .provider-size-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .provider-size-list span { padding: 6px 8px; border: 1px solid #eeeff5; border-radius: 6px; color: #717990; background: #fafafe; font-size: 8px; }
+.deployment-diagnostics { padding: 16px; border: 1px solid #e8eaf2; border-radius: 10px; background: #fff; }
+.deployment-diagnostics h2 { margin: 0 0 11px; color: #454b65; font-family: Manrope, sans-serif; font-size: 12px; }
+.diagnostic-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.diagnostic-item { display: grid; gap: 4px; padding: 9px; border-radius: 7px; background: #f8f8fc; }
+.diagnostic-item b { color: #535a73; font-size: 9px; }
+.diagnostic-item span, .diagnostic-item small { color: #848ba0; font-size: 8px; line-height: 1.5; overflow-wrap: anywhere; }
+.diagnostic-ok b { color: #25835f; }.diagnostic-error b { color: #a34450; }
+.deployment-diagnostics > p { margin: 10px 0 0; color: #8a90a3; font-size: 8px; line-height: 1.5; }
 .provider-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; padding-top: 13px; border-top: 1px solid #eff0f5; }
 .provider-card-actions > span { color: #8c92a5; font-size: 8px; }
 .demo-invite { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 15px; border: 1px solid #e9e7fa; border-radius: 10px; background: #fbfaff; }
@@ -424,6 +432,7 @@ td:first-child { color: #464c65; font-weight: 600; }
   .provider-list { grid-template-columns: 1fr; gap: 10px; }
   .provider-card { padding: 14px; }
   .credential-row { grid-template-columns: 1fr; gap: 4px; }
+  .diagnostic-grid { grid-template-columns: 1fr; }
   .demo-invite { align-items: flex-start; flex-direction: column; }
   .demo-disabled-actions { flex-wrap: wrap; }
   .session-card { padding: 13px; }

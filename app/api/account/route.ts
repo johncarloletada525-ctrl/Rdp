@@ -1,12 +1,16 @@
 import { getAuthenticatedUser, errorResponse } from "@/lib/api-auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { recordDatabaseError } from "@/lib/supabase/diagnostics";
 
 export async function GET() {
   const user = await getAuthenticatedUser();
   if (!user) return errorResponse("Sign in to view account settings.", 401);
   const admin = createSupabaseAdminClient();
   const { data, error } = await admin.from("profiles").select("id, full_name, is_admin, created_at").eq("id", user.id).single();
-  if (error) return errorResponse("Unable to load account settings.", 500);
+  if (error) {
+    recordDatabaseError("GET /api/account", error);
+    return errorResponse("Unable to load account settings. Check the Supabase profiles migration and service-role key.", 500);
+  }
   return Response.json({ profile: { ...data, email: user.email } });
 }
 
