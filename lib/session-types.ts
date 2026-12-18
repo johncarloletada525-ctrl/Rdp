@@ -1,5 +1,3 @@
-import type { VmSize } from "@/lib/vm-sizes";
-
 export type SessionStatus =
   | "provisioning"
   | "running"
@@ -16,7 +14,8 @@ export type CloudSession = {
   id: string;
   user_id: string;
   name: string;
-  vm_size: VmSize;
+  provider_id: string;
+  vm_size: string;
   status: SessionStatus;
   provider_vm_id: string;
   provider_nic_id: string;
