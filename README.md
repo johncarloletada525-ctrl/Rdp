@@ -27,7 +27,7 @@ Azure charges for created VMs and storage are billed to the configured Azure sub
 
 1. Install packages: `npm install`.
 2. Copy `.env.example` to `.env.local` and fill in the Supabase settings below. Azure settings are optional.
-3. In Supabase, run both migrations in `supabase/migrations/` in filename order.
+3. In Supabase, run all migrations in `supabase/migrations/` in filename order. Migration `202612180003_repair_user_profiles.sql` backfills missing profiles and repairs the signup trigger without overwriting existing profile data or admin flags.
 4. Configure Supabase Auth to require email confirmation and allow the local callback URL (`http://localhost:3000/auth/callback?next=/dashboard`).
 5. Start the app: `npm run dev`.
 
@@ -87,7 +87,7 @@ Azure variables are optional. Add them only if you want to enable Azure:
 
 Create an Entra app registration and service principal, then grant it **Contributor** on the FLIX resource group and access to the configured subnet. Use a dedicated private subnet and allow network access through Azure Bastion or a trusted VPN; FLIX does not open public RDP. Azure validates the credentials, resource group, and subnet when the dashboard loads, and provisioning errors are shown in the dashboard. Without Azure settings, the website and read-only demo mode still work; real environment creation stays disabled until a provider is connected.
 
-Also set `CRON_SECRET` to a long, randomly generated secret. In Supabase, run both migrations in `supabase/migrations/` in filename order and allow your production callback URL (`https://<your-domain>/auth/callback?next=/dashboard`) in Supabase Auth. Render does not use the included Vercel cron schedule: create a Render Cron Job (or another scheduler) that sends `GET https://<your-domain>/api/cron/expire` with `Authorization: Bearer <CRON_SECRET>` at least every five minutes. Without that scheduler, expired VMs are not automatically deleted.
+Also set `CRON_SECRET` to a long, randomly generated secret. In Supabase, run all migrations in `supabase/migrations/` in filename order and allow your production callback URL (`https://<your-domain>/auth/callback?next=/dashboard`) in Supabase Auth. Render does not use the included Vercel cron schedule: create a Render Cron Job (or another scheduler) that sends `GET https://<your-domain>/api/cron/expire` with `Authorization: Bearer <CRON_SECRET>` at least every five minutes. Without that scheduler, expired VMs are not automatically deleted.
 
 Set Render's build command to `npm ci && npm run build` and its start command to `npm start`. Restrict access to the Azure resource group, subnet, and Supabase project, and monitor the scheduler, Azure quota, and regional VM capacity.
 
