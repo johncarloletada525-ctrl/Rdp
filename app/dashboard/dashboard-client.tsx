@@ -367,7 +367,7 @@ function ConnectModal({ session, onClose }: { session: SessionView; onClose: () 
     <div className="connection-address"><span><Monitor size={16} /> PRIVATE IP ADDRESS</span><code>{session.private_ip || "Not assigned yet"}</code><small>This address is only reachable from the VM’s configured private network.</small></div>
     <div className="setup-instructions"><h3>Connect with Remote Desktop</h3><ol><li><span>1</span><p>Connect through the private network access method configured for this cloud provider.</p></li><li><span>2</span><p>On Android, install Microsoft’s <b>Windows App</b>. On Windows, open <b>Remote Desktop Connection</b>.</p></li><li><span>3</span><p>Enter the private IP above and sign in using the Windows username and password you chose during setup.</p></li></ol></div>
     <div className="connect-notice"><ShieldCheck size={17} /><p>FLIX never stores or reveals your Windows password. If you didn’t save it, reset the VM credentials with your cloud provider before connecting.</p></div>
-    <div className="modal-actions">{session.provider_id === "azure" && <a className="secondary-button" href="https://learn.microsoft.com/azure/bastion/" target="_blank" rel="noreferrer">Azure Bastion guide <SquareArrowOutUp size={14} /></a>}<button className="primary-button" onClick={onClose}>Done</button></div>
+    <div className="modal-actions">{session.provider_id === "azure" && <a className="secondary-button" href="https://learn.microsoft.com/azure/bastion/" target="_blank" rel="noreferrer">Azure Bastion guide <SquareArrowOutUpRight size={14} /></a>}<button className="primary-button" onClick={onClose}>Done</button></div>
   </section></div>;
 }
 
