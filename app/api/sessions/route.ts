@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getAuthenticatedUser, errorResponse } from "@/lib/api-auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { createWindowsVm, deleteVm, getVmResourceIds, getVmState, isAzureConfigured } from "@/lib/provider/azure";
+import { checkAzureConnection, createWindowsVm, deleteVm, getVmResourceIds, getVmState } from "@/lib/provider/azure";
 import { VM_SIZES, type VmSize } from "@/lib/vm-sizes";
 import type { CloudSession } from "@/lib/session-types";
 
@@ -17,8 +17,13 @@ export async function GET() {
   if (error) return errorResponse("Unable to load your environments.", 500);
 
   const sessions = (data || []) as CloudSession[];
-  if (!isAzureConfigured()) {
-    return Response.json({ sessions: sessions.map((session) => ({ ...toSessionView(session), status: "unknown" })), providerConfigured: false });
+  const provider = await checkAzureConnection();
+  if (!provider.connected) {
+    return Response.json({
+      sessions: sessions.map((session) => ({ ...toSessionView(session), status: "unknown" })),
+      providerConfigured: false,
+      providerMessage: provider.message
+    });
   }
 
   const refreshed = await Promise.all(sessions.map(async (session) => {
@@ -47,25 +52,30 @@ export async function GET() {
       return { ...toSessionView(session), status: "unknown" as const };
     }
   }));
-  return Response.json({ sessions: refreshed, providerConfigured: true });
+  return Response.json({ sessions: refreshed, providerConfigured: true, providerMessage: provider.message });
 }
 
 export async function POST(request: Request) {
   const user = await getAuthenticatedUser();
   if (!user) return errorResponse("Sign in to create an environment.", 401);
-  if (!isAzureConfigured()) return errorResponse("The Azure provider is not configured for this deployment.", 503);
+  const provider = await checkAzureConnection();
+  if (!provider.connected) return errorResponse(provider.message, 503);
 
-  let body: { name?: unknown; size?: unknown; durationHours?: unknown; username?: unknown; password?: unknown };
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
     return errorResponse("Request body must be valid JSON.", 400);
   }
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  const size = body.size as VmSize;
-  const durationHours = Number(body.durationHours);
-  const username = typeof body.username === "string" ? body.username.trim() : "";
-  const password = typeof body.password === "string" ? body.password : "";
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return errorResponse("Request body must be a JSON object.", 400);
+  }
+  const input = body as { name?: unknown; size?: unknown; durationHours?: unknown; username?: unknown; password?: unknown };
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  const size = input.size as VmSize;
+  const durationHours = Number(input.durationHours);
+  const username = typeof input.username === "string" ? input.username.trim() : "";
+  const password = typeof input.password === "string" ? input.password : "";
   if (name.length < 2 || name.length > 40) return errorResponse("Environment name must be 2–40 characters.", 400);
   if (!Object.hasOwn(VM_SIZES, size)) return errorResponse("Choose a supported environment size.", 400);
   if (![1, 2, 4, 8].includes(durationHours)) return errorResponse("Choose an expiration between 1 and 8 hours.", 400);
@@ -101,10 +111,11 @@ export async function POST(request: Request) {
   let created: Awaited<ReturnType<typeof createWindowsVm>>;
   try {
     created = await createWindowsVm({ name: vmName, size, username, password });
-  } catch {
+  } catch (error) {
     const { error: updateError } = await admin.from("cloud_sessions").update({ status: "failed" }).eq("id", data.id);
     if (updateError) console.error("Could not record an Azure VM provisioning failure.");
-    return errorResponse("Azure could not provision this VM. Check provider setup, quota, and region capacity.", 502);
+    const detail = error instanceof Error ? error.message : "Unknown Azure provisioning error.";
+    return errorResponse(`Azure could not provision this VM: ${detail}`, 502);
   }
   const { error: updateError } = await admin.from("cloud_sessions").update({
     provider_vm_id: created.vmId,

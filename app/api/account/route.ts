@@ -13,12 +13,14 @@ export async function GET() {
 export async function PATCH(request: Request) {
   const user = await getAuthenticatedUser();
   if (!user) return errorResponse("Sign in to update account settings.", 401);
-  let fullName: unknown;
+  let body: unknown;
   try {
-    fullName = (await request.json()).full_name;
+    body = await request.json();
   } catch {
     return errorResponse("Request body must be valid JSON.", 400);
   }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return errorResponse("Request body must be a JSON object.", 400);
+  const fullName = (body as { full_name?: unknown }).full_name;
   if (typeof fullName !== "string" || fullName.trim().length < 2 || fullName.trim().length > 80) {
     return errorResponse("Name must be between 2 and 80 characters.", 400);
   }

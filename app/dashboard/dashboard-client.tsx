@@ -9,6 +9,7 @@ import {
   Square, SquareArrowOutUpRight, Users, X
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { readApiResponse } from "@/lib/api-response";
 import { VM_SIZES, type VmSize } from "@/lib/vm-sizes";
 import type { SessionView } from "@/lib/session-types";
 
@@ -50,6 +51,8 @@ export default function DashboardClient({ email }: { email: string }) {
   const [sessions, setSessions] = useState<SessionView[]>([]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [providerConfigured, setProviderConfigured] = useState(false);
+  const [providerChecked, setProviderChecked] = useState(false);
+  const [providerMessage, setProviderMessage] = useState("Checking Azure connection…");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -71,16 +74,24 @@ export default function DashboardClient({ email }: { email: string }) {
         router.replace("/");
         return;
       }
-      const sessionBody = await sessionResponse.json();
-      const accountBody = await accountResponse.json();
-      if (!sessionResponse.ok) throw new Error(sessionBody.error || "Unable to load environments.");
-      if (!accountResponse.ok) throw new Error(accountBody.error || "Unable to load account.");
+      const sessionBody = await readApiResponse<{
+        sessions: SessionView[];
+        providerConfigured: boolean;
+        providerMessage: string;
+      }>(sessionResponse, "Unable to load environments.");
+      const accountBody = await readApiResponse<{ profile: Profile }>(accountResponse, "Unable to load account.");
       setSessions(sessionBody.sessions);
       setProviderConfigured(sessionBody.providerConfigured);
+      setProviderChecked(true);
+      setProviderMessage(sessionBody.providerMessage);
       setProfile(accountBody.profile);
       setProfileName(accountBody.profile.full_name || "");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Something went wrong while loading your workspace.");
+      const message = caught instanceof Error ? caught.message : "Something went wrong while loading your workspace.";
+      setError(message);
+      setProviderChecked(true);
+      setProviderConfigured(false);
+      setProviderMessage("Azure connection status is unavailable.");
     } finally {
       setLoading(false);
     }
@@ -102,8 +113,7 @@ export default function DashboardClient({ email }: { email: string }) {
     setAdminError("");
     try {
       const response = await fetch("/api/admin");
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error || "Unable to load admin dashboard.");
+      const body = await readApiResponse<AdminData>(response, "Unable to load admin dashboard.");
       setAdminData(body);
     } catch (caught) {
       setAdminError(caught instanceof Error ? caught.message : "Unable to load admin dashboard.");
@@ -121,8 +131,7 @@ export default function DashboardClient({ email }: { email: string }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ action })
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error || "The provider could not complete that action.");
+      await readApiResponse<{ ok: boolean }>(response, "The provider could not complete that action.");
       setNotice(action === "delete" ? "Delete requested. The provider will finish removing the VM." : `${action === "start" ? "Start" : "Stop"} requested.`);
       await loadData();
     } catch (caught) {
@@ -143,8 +152,7 @@ export default function DashboardClient({ email }: { email: string }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ full_name: profileName })
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error || "Unable to save settings.");
+      await readApiResponse<{ ok: boolean }>(response, "Unable to save settings.");
       setProfile((current) => current ? { ...current, full_name: profileName.trim() } : current);
       setNotice("Account settings saved.");
     } catch (caught) {
@@ -195,7 +203,7 @@ export default function DashboardClient({ email }: { email: string }) {
           <button className="mobile-menu-button" onClick={() => setMobileMenuOpen(true)} aria-label="Open menu"><Menu size={21} /></button>
           <div className="breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><b>{nav.find((item) => item.id === view)?.label || "Admin dashboard"}</b></div>
           <div className="header-actions">
-            <span className="provider-indicator"><i className={providerConfigured ? "online-dot" : "offline-dot"} />{providerConfigured ? "Azure configured" : "Provider not connected"}</span>
+            <span className="provider-indicator" title={providerMessage}><i className={providerConfigured ? "online-dot" : "offline-dot"} />{!providerChecked ? "Checking Azure…" : providerConfigured ? "Azure connected" : "Provider not connected"}</span>
             <button className="icon-button header-bell" title="Notifications" aria-label="Notifications"><Bell size={18} /><i /></button>
             <button className="header-avatar">{(profile?.full_name || email).slice(0, 1).toUpperCase()}</button>
           </div>
@@ -207,7 +215,7 @@ export default function DashboardClient({ email }: { email: string }) {
               <div><div className="page-eyebrow">YOUR CLOUD WORKSPACE</div><h1>Good to see you, {firstName}<span className="wave">.</span></h1><p className="page-subtitle">A clear view of your development environments.</p></div>
               <button className="primary-button create-top-button" disabled={!providerConfigured} onClick={() => setCreateOpen(true)}><Plus size={17} /> New environment</button>
             </div>
-            {!providerConfigured && <div className="provider-banner"><span className="banner-symbol"><Shield size={20} /></span><div><b>Connect your cloud provider to get started</b><p>Azure isn’t configured for this deployment yet. Add the secure server-side settings in <code>.env.local</code> to provision real Windows VMs.</p></div></div>}
+            {!providerConfigured && <div className="provider-banner"><span className="banner-symbol"><Shield size={20} /></span><div><b>Connect your cloud provider to get started</b><p>{providerMessage} Add the required Azure settings in your Render service’s Environment page, then redeploy.</p></div></div>}
             <div className="metric-grid">
               <div className="metric-card"><span className="metric-icon purple"><Monitor size={18} /></span><span className="metric-label">Environments</span><b className="metric-value">{loading ? "—" : activeSessions.length}</b><small>Created in your workspace</small><span className="metric-sparkline spark-purple"><i /><i /><i /><i /><i /><i /><i /><i /></span></div>
               <div className="metric-card"><span className="metric-icon green"><Activity size={18} /></span><span className="metric-label">Currently running</span><b className="metric-value">{loading ? "—" : runningCount}</b><small>{runningCount ? "Provider confirmed" : "No active sessions"}</small><span className="metric-sparkline spark-green"><i /><i /><i /><i /><i /><i /><i /><i /></span></div>
@@ -222,7 +230,7 @@ export default function DashboardClient({ email }: { email: string }) {
             </div>
           </>}
 
-          {view === "environments" && <><div className="welcome-row compact"><div><div className="page-eyebrow">WORKSPACE</div><h1>Environments</h1><p className="page-subtitle">Create, connect to, and manage your temporary PCs.</p></div><button className="primary-button create-top-button" disabled={!providerConfigured} onClick={() => setCreateOpen(true)}><Plus size={17} /> New environment</button></div>{!providerConfigured && <div className="provider-banner"><span className="banner-symbol"><Shield size={20} /></span><div><b>Azure provider isn’t connected</b><p>Set the Azure server-side environment variables before creating a VM. Existing sessions are shown as status unavailable.</p></div></div>}{loading ? <div className="loading-panel"><RefreshCw size={18} className="spin" /> Loading environments…</div> : activeSessions.length ? <div className="session-grid all-sessions">{activeSessions.map((session) => <SessionCard key={session.id} session={session} now={clock} onManage={manageSession} onConnect={setSelectedSession} busyAction={busyAction} />)}</div> : <EmptyState configured={providerConfigured} onCreate={() => setCreateOpen(true)} />}</>}
+          {view === "environments" && <><div className="welcome-row compact"><div><div className="page-eyebrow">WORKSPACE</div><h1>Environments</h1><p className="page-subtitle">Create, connect to, and manage your temporary PCs.</p></div><button className="primary-button create-top-button" disabled={!providerConfigured} onClick={() => setCreateOpen(true)}><Plus size={17} /> New environment</button></div>{!providerConfigured && <div className="provider-banner"><span className="banner-symbol"><Shield size={20} /></span><div><b>Azure provider isn’t connected</b><p>{providerMessage} Add the required Azure settings in your Render service’s Environment page, then redeploy.</p></div></div>}{loading ? <div className="loading-panel"><RefreshCw size={18} className="spin" /> Loading environments…</div> : activeSessions.length ? <div className="session-grid all-sessions">{activeSessions.map((session) => <SessionCard key={session.id} session={session} now={clock} onManage={manageSession} onConnect={setSelectedSession} busyAction={busyAction} />)}</div> : <EmptyState configured={providerConfigured} onCreate={() => setCreateOpen(true)} />}</>}
 
           {view === "account" && <><div className="welcome-row compact"><div><div className="page-eyebrow">PREFERENCES</div><h1>Account settings</h1><p className="page-subtitle">Manage the details associated with your workspace.</p></div></div><div className="settings-layout"><div className="settings-nav"><div className="settings-nav-item active"><Users size={17} /> Personal profile</div><div className="settings-nav-item"><ShieldCheck size={17} /> Security &amp; privacy</div></div><form className="settings-card" onSubmit={saveAccount}><div className="settings-heading"><span className="settings-avatar">{(profile?.full_name || email).slice(0, 1).toUpperCase()}</span><div><h2>Personal profile</h2><p>Your name is shown in your workspace.</p></div></div><label className="settings-label">Full name<input value={profileName} onChange={(event) => setProfileName(event.target.value)} minLength={2} maxLength={80} required /></label><label className="settings-label">Email address<input value={email} readOnly /><small>Email is managed by your sign-in provider.</small></label><div className="settings-divider" /><div className="settings-security"><span><LockKeyhole size={17} /><b>Authentication protected</b></span><p>FLIX never stores your sign-in password or displays VM credentials.</p></div><div className="settings-actions"><button className="secondary-button" type="button" onClick={() => void signOut()}>Sign out</button><button className="primary-button" disabled={busyAction === "account"}>{busyAction === "account" ? "Saving…" : "Save changes"}</button></div></form></div></>}
 
@@ -292,8 +300,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ name, size, durationHours, username, password })
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error || "Azure could not create this environment.");
+      await readApiResponse<{ session: SessionView }>(response, "Azure could not create this environment.");
       setPassword("");
       setUsername("");
       onCreated();

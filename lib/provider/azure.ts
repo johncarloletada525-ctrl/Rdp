@@ -39,8 +39,15 @@ function config(): AzureConfig {
     subnetId: process.env.AZURE_SUBNET_ID
   };
   const { tenant, client, secret, subscription, resourceGroup, subnetId } = required;
+  const missing: string[] = [];
+  if (!tenant) missing.push("AZURE_TENANT_ID");
+  if (!client) missing.push("AZURE_CLIENT_ID");
+  if (!secret) missing.push("AZURE_CLIENT_SECRET");
+  if (!subscription) missing.push("AZURE_SUBSCRIPTION_ID");
+  if (!resourceGroup) missing.push("AZURE_RESOURCE_GROUP");
+  if (!subnetId) missing.push("AZURE_SUBNET_ID");
   if (!tenant || !client || !secret || !subscription || !resourceGroup || !subnetId) {
-    throw new Error("Azure is not configured. Add the Azure service principal and private subnet settings.");
+    throw new Error(`Missing Azure settings: ${missing.join(", ")}.`);
   }
   return {
     tenant,
@@ -64,6 +71,20 @@ export function isAzureConfigured() {
   ].every((key) => Boolean(process.env[key]));
 }
 
+async function responseErrorMessage(response: Response) {
+  const text = await response.text();
+  if (text) {
+    try {
+      const body = JSON.parse(text) as { error?: { message?: unknown; error_description?: unknown }; message?: unknown };
+      const message = body.error?.message ?? body.error?.error_description ?? body.message;
+      if (typeof message === "string" && message.trim()) return message.slice(0, 500);
+    } catch {
+      // Fall through to the HTTP status when Azure returns non-JSON error content.
+    }
+  }
+  return `Azure request failed (HTTP ${response.status}).`;
+}
+
 async function getAccessToken(c: AzureConfig) {
   const response = await fetch(`https://login.microsoftonline.com/${c.tenant}/oauth2/v2.0/token`, {
     method: "POST",
@@ -76,8 +97,17 @@ async function getAccessToken(c: AzureConfig) {
     }),
     cache: "no-store"
   });
-  if (!response.ok) throw new Error("Azure authentication failed. Check the service principal settings.");
-  const result = (await response.json()) as { access_token?: string };
+  if (!response.ok) {
+    const message = await responseErrorMessage(response);
+    throw new Error(`Azure authentication failed: ${message}`);
+  }
+  const text = await response.text();
+  let result: { access_token?: string };
+  try {
+    result = JSON.parse(text) as { access_token?: string };
+  } catch {
+    throw new Error("Azure returned an invalid authentication response.");
+  }
   if (!result.access_token) throw new Error("Azure did not return an access token.");
   return result.access_token;
 }
@@ -98,12 +128,39 @@ async function arm<T>(
     cache: "no-store"
   });
   if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    const message = body?.error?.message;
-    throw new AzureApiError(typeof message === "string" ? message : `Azure request failed (${response.status}).`, response.status);
+    throw new AzureApiError(await responseErrorMessage(response), response.status);
   }
   const text = await response.text();
-  return { data: (text ? JSON.parse(text) : {}) as T, response };
+  if (!text.trim()) return { data: {} as T, response };
+  try {
+    return { data: JSON.parse(text) as T, response };
+  } catch {
+    throw new AzureApiError("Azure returned an invalid JSON response.", response.status);
+  }
+}
+
+export async function checkAzureConnection(): Promise<{ connected: boolean; message: string }> {
+  let c: AzureConfig;
+  try {
+    c = config();
+  } catch (error) {
+    return { connected: false, message: error instanceof Error ? error.message : "Azure settings are incomplete." };
+  }
+
+  if (!c.subnetId.startsWith(`${ARM}/subscriptions/`) || c.subnetId.includes("?")) {
+    return { connected: false, message: "AZURE_SUBNET_ID must be the full Azure resource ID of a private subnet." };
+  }
+
+  try {
+    const token = await getAccessToken(c);
+    await arm(token, c.subnetId.slice(ARM.length), {}, NETWORK_API);
+    return { connected: true, message: "Azure credentials and private subnet are reachable." };
+  } catch (error) {
+    return {
+      connected: false,
+      message: error instanceof Error ? error.message : "Could not verify Azure credentials and subnet access."
+    };
+  }
 }
 
 function resourcePath(c: AzureConfig, resource: string, name: string) {

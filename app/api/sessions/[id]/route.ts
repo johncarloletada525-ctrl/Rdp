@@ -9,12 +9,14 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const user = await getAuthenticatedUser();
   if (!user) return errorResponse("Sign in to manage environments.", 401);
   const { id } = await context.params;
-  let action: unknown;
+  let body: unknown;
   try {
-    action = (await request.json()).action;
+    body = await request.json();
   } catch {
     return errorResponse("Request body must be valid JSON.", 400);
   }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return errorResponse("Request body must be a JSON object.", 400);
+  const action = (body as { action?: unknown }).action;
   if (!["start", "stop", "delete"].includes(String(action))) return errorResponse("Unsupported environment action.", 400);
 
   const admin = createSupabaseAdminClient();

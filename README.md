@@ -59,14 +59,31 @@ The app creates a network interface and a Windows Server 2022 VM in that subnet.
 
 Use an Azure policy/role scope limited to the FLIX resource group and a dedicated private subnet. Review VM SKU availability and Windows licensing in your region before enabling user provisioning.
 
-## Deployment
+## Deployment to Render
 
-Deploy to Vercel or another Node.js-capable Next.js host:
+Render runs this as a Node.js web service. In the Render Android app or mobile website, open the service's **Environment** page and add the variables below as secret/server-side values (never add a `NEXT_PUBLIC_` prefix to private credentials). After saving changes, trigger a deploy so the service restarts with them.
 
-1. Add all required Supabase and Azure environment variables to the host's server environment. Add `CRON_SECRET` as a long random value.
-2. Apply the Supabase migration and allow the production callback URL (`https://<your-domain>/auth/callback?next=/dashboard`) in Supabase Auth.
-3. Deploy the application. The included `vercel.json` calls `/api/cron/expire` every five minutes; Vercel plans have different cron availability. For another host, configure a scheduler to send `GET /api/cron/expire` with `Authorization: Bearer <CRON_SECRET>` at least every five minutes.
-4. Restrict access to the Azure resource group, subnet, and Supabase project. Monitor the scheduler and Azure quota/usage. If the scheduler is unavailable, expired VMs will not be automatically removed.
+Required Supabase variables:
+
+- `NEXT_PUBLIC_SUPABASE_URL` — Supabase project URL.
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Supabase publishable/anon key.
+- `SUPABASE_SERVICE_ROLE_KEY` — Supabase service-role key; keep private.
+
+Required Azure variables:
+
+- `AZURE_TENANT_ID` — Microsoft Entra tenant/directory ID.
+- `AZURE_CLIENT_ID` — service principal application/client ID.
+- `AZURE_CLIENT_SECRET` — the service principal secret **value** (not its secret ID).
+- `AZURE_SUBSCRIPTION_ID` — subscription containing the VM resource group.
+- `AZURE_RESOURCE_GROUP` — resource group where FLIX will create VMs and network interfaces.
+- `AZURE_SUBNET_ID` — full resource ID of the private subnet, starting with `/subscriptions/...`.
+- `AZURE_LOCATION` — optional Azure region; defaults to `eastus`.
+
+Create an Entra app registration and service principal, then grant it **Contributor** on the FLIX resource group and access to the configured subnet. Use a dedicated private subnet and allow network access through Azure Bastion or a trusted VPN; FLIX does not open public RDP. Azure validates the credentials and subnet when the dashboard loads, and provisioning errors are shown in the dashboard.
+
+Also set `CRON_SECRET` to a long, randomly generated secret. In Supabase, run the migration in `supabase/migrations/202612180001_init.sql` and allow your production callback URL (`https://<your-domain>/auth/callback?next=/dashboard`) in Supabase Auth. Render does not use the included Vercel cron schedule: create a Render Cron Job (or another scheduler) that sends `GET https://<your-domain>/api/cron/expire` with `Authorization: Bearer <CRON_SECRET>` at least every five minutes. Without that scheduler, expired VMs are not automatically deleted.
+
+Set Render's build command to `npm ci && npm run build` and its start command to `npm start`. Restrict access to the Azure resource group, subnet, and Supabase project, and monitor the scheduler, Azure quota, and regional VM capacity.
 
 The expiry endpoint is protected by `CRON_SECRET`, and all account and VM actions require a valid Supabase user session. Set HTTPS in production.
 
