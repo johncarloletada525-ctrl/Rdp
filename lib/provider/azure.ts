@@ -1,6 +1,7 @@
 const ARM = "https://management.azure.com";
 const COMPUTE_API = "2023-09-01";
 const NETWORK_API = "2023-09-01";
+const RESOURCE_API = "2021-04-01";
 
 import { VM_SIZES, type VmSize } from "@/lib/vm-sizes";
 export { VM_SIZES } from "@/lib/vm-sizes";
@@ -153,8 +154,14 @@ export async function checkAzureConnection(): Promise<{ connected: boolean; mess
 
   try {
     const token = await getAccessToken(c);
+    await arm(
+      token,
+      `/subscriptions/${encodeURIComponent(c.subscription)}/resourceGroups/${encodeURIComponent(c.resourceGroup)}`,
+      {},
+      RESOURCE_API
+    );
     await arm(token, c.subnetId.slice(ARM.length), {}, NETWORK_API);
-    return { connected: true, message: "Azure credentials and private subnet are reachable." };
+    return { connected: true, message: "Azure credentials, resource group, and private subnet are reachable." };
   } catch (error) {
     return {
       connected: false,
